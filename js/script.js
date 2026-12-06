@@ -1079,6 +1079,16 @@ function showStorageSelectorOrProcess() {
 async function startProcessing(selectedDimensions, selectedDatapacks) {
     if (!pendingZip || !pendingEntries) return;
 
+    let removedBiomes;
+    try {
+        removedBiomes = selectedDatapacks.size
+            ? await findRemovedBiomes(pendingEntries, pendingWorldRoot, pendingDatapacks, selectedDatapacks)
+            : new Set();
+    } catch (error) {
+        alert(`Could not inspect datapacks: ${error.message}`);
+        showDatapackSelectorOrProcess();
+        return;
+    }
     const deleteRules = getConfiguredDeleteRules();
     const selectedDimensionPaths = [...selectedDimensions];
     const selectedDatapackPaths = [...selectedDatapacks];
@@ -1178,6 +1188,21 @@ async function startProcessing(selectedDimensions, selectedDatapacks) {
         newZip.file(path, content);
     }
 
+    if (removedBiomes.size) {
+        showLoading("Replacing biomes...");
+        try {
+            if (!supportedWorldVersions.has(await getWorldVersion())) throw new Error("Unsupported world version");
+            for (const [path, entry] of Object.entries(newZip.files)) {
+                if (entry.dir || !/(?:^|\/)region\/r\.-?\d+\.-?\d+\.mca$/i.test(path)) continue;
+                const updated = await replaceRegionBiomes(await entry.async("uint8array"), removedBiomes);
+                if (updated) newZip.file(path, updated);
+            }
+        } catch (error) {
+            alert(`Could not replace biomes: ${error.message}`);
+            showDatapackSelectorOrProcess();
+            return;
+        }
+    }
     pendingCleanWorldZip = newZip;
     showResourceUpload();
 }
