@@ -6,6 +6,9 @@ let pendingEntries;
 let pendingWorldRoot;
 let pendingDimensions;
 let pendingDatapacks;
+let pendingStoragePaths;
+let pendingSelectedDatapacks = new Set();
+let pendingSelectedStorage = new Set();
 let pendingSelectedDimensions = new Set();
 let pendingCleanWorldZip;
 let changeTreeRoot;
@@ -15,6 +18,7 @@ let pendingResourceRoot;
 
 const dimensionSelectionKey = "atlas-cleaner-selected-dimensions";
 const datapackSelectionKey = "atlas-cleaner-selected-datapacks";
+const storageSelectionKey = "atlas-cleaner-selected-command-storage";
 const resourceFolderSelectionKey = "atlas-cleaner-selected-resource-folders";
 const cleanupSettingsKey = "atlas-cleaner-cleanup-settings";
 const dimensionStorageFolders = new Set([
@@ -602,6 +606,9 @@ const fileButton = document.getElementById("fileButton");
 const dimensionUI = document.getElementById("dimensionUI");
 const dimensionList = document.getElementById("dimensionList");
 const dimensionNextBtn = document.getElementById("dimensionNextBtn");
+const storageUI = document.getElementById("storageUI");
+const storageList = document.getElementById("storageList");
+const storageNextBtn = document.getElementById("storageNextBtn");
 const datapackUI = document.getElementById("datapackUI");
 const datapackList = document.getElementById("datapackList");
 const datapackNextBtn = document.getElementById("datapackNextBtn");
@@ -628,7 +635,6 @@ const foldersToDelete = [
     "players/",
     "stats/",
     /^(?:level\.dat_old|session\.lock)$/,
-    /^data\/(?:[^/]+\/)?command_storage\.dat$/,
     ...removableMetadataPatterns
 ];
 
@@ -770,6 +776,7 @@ function showLoading(message, isResourcePack = false) {
     uploadUI.classList.add("hidden");
     dimensionUI.classList.add("hidden");
     datapackUI.classList.add("hidden");
+    storageUI.classList.add("hidden");
     resourceUI.classList.add("hidden");
     resourceFolderUI.classList.add("hidden");
     downloadBtn.classList.add("hidden");
@@ -811,6 +818,7 @@ function showSelectionSelector(list, ui, items, selectionKey, labelFor) {
     hideLoading();
     dimensionUI.classList.add("hidden");
     datapackUI.classList.add("hidden");
+    storageUI.classList.add("hidden");
     resourceUI.classList.add("hidden");
     resourceFolderUI.classList.add("hidden");
     list.innerHTML = "";
@@ -874,6 +882,7 @@ function showResourceFolderSelector(folders) {
     hideLoading();
     dimensionUI.classList.add("hidden");
     datapackUI.classList.add("hidden");
+    storageUI.classList.add("hidden");
     resourceUI.classList.add("hidden");
     resourceFolderList.innerHTML = "";
 
@@ -937,7 +946,14 @@ dimensionNextBtn.addEventListener("click", () => {
 datapackNextBtn.addEventListener("click", () => {
     const selectedDatapacks = selectedItemsFromUI(datapackList);
     saveSelectedItems(datapackSelectionKey, selectedDatapacks);
-    startProcessing(pendingSelectedDimensions, selectedDatapacks);
+    pendingSelectedDatapacks = selectedDatapacks;
+    showStorageSelectorOrProcess();
+});
+
+storageNextBtn.addEventListener("click", () => {
+    pendingSelectedStorage = selectedItemsFromUI(storageList);
+    saveSelectedItems(storageSelectionKey, pendingSelectedStorage);
+    startProcessing(pendingSelectedDimensions, pendingSelectedDatapacks);
 });
 
 resourceFileButton.addEventListener("click", (event) => {
@@ -1009,6 +1025,16 @@ async function handleFile(file) {
 
     pendingDimensions = findDimensions(pendingEntries, pendingWorldRoot);
     pendingDatapacks = findDatapacks(pendingEntries, pendingWorldRoot);
+    pendingStoragePaths = pendingEntries.filter(([path, entry]) => {
+        const normalized = normalizePath(path);
+        if (entry.dir || !normalized.startsWith(pendingWorldRoot)) return false;
+        const worldPath = normalized.slice(pendingWorldRoot.length);
+        return worldPath === "data/command_storage.dat" ||
+            /^data\/[^/]+\/command_storage\.dat$/.test(worldPath) ||
+            /^data\/command_storage_[^/]+\.dat$/.test(worldPath);
+    }).map(([path]) => normalizePath(path).slice(pendingWorldRoot.length)).sort();
+    pendingSelectedDatapacks = new Set();
+    pendingSelectedStorage = new Set();
     pendingSelectedDimensions = new Set();
 
     if (pendingDimensions.length > 1) {
@@ -1037,7 +1063,17 @@ function showDatapackSelectorOrProcess() {
         return;
     }
 
-    startProcessing(pendingSelectedDimensions, new Set());
+    pendingSelectedDatapacks = new Set();
+    showStorageSelectorOrProcess();
+}
+
+function showStorageSelectorOrProcess() {
+    if (pendingStoragePaths.length) {
+        showSelectionSelector(storageList, storageUI, pendingStoragePaths, storageSelectionKey,
+            path => path.slice("data/".length));
+        return;
+    }
+    startProcessing(pendingSelectedDimensions, pendingSelectedDatapacks);
 }
 
 async function startProcessing(selectedDimensions, selectedDatapacks) {
@@ -1072,6 +1108,11 @@ async function startProcessing(selectedDimensions, selectedDatapacks) {
         }
 
         if (selectedDatapackPaths.some(datapackPath => datapackPathMatches(worldPath, datapackPath))) {
+            markPathRemoved(worldPath);
+            continue;
+        }
+
+        if (pendingSelectedStorage.has(worldPath)) {
             markPathRemoved(worldPath);
             continue;
         }
@@ -1145,6 +1186,7 @@ function showResourceUpload() {
     hideLoading();
     dimensionUI.classList.add("hidden");
     datapackUI.classList.add("hidden");
+    storageUI.classList.add("hidden");
     resourceFolderUI.classList.add("hidden");
     resourceUI.classList.remove("hidden");
     dropZone.classList.remove("dimension-mode", "dragover");
